@@ -1,0 +1,273 @@
+---
+title: "Lab12"
+author: "Krinal Prajapati"
+format: pdf
+editor: visual
+---
+
+```{r}
+library(BiocManager)
+library(DESeq2)
+```
+```{r}
+# Complete the missing code
+counts <- read.csv("airway_scaledcounts.csv", row.names=1)
+metadata <- read.csv("airway_metadata.csv")
+
+# View first few rows
+head(counts)
+head(metadata)
+```
+Q1. How many genes are in this dataset?
+38694
+```{r}
+nrow(counts)
+```
+
+Q2. How many ‘control’ cell lines do we have?
+4
+```{r}
+table(metadata$dex)
+```
+
+Section 4: Toy differential Gene Expression
+```{r}
+#selects the control samples, extracts their gene expression data, and calculates the average expression level for each gene across all control cell lines.
+control <- metadata[metadata[,"dex"]=="control",]
+control.counts <- counts[ ,control$id]
+control.mean <- rowSums( control.counts )/4 
+head(control.mean)
+```
+Q3. How would you make the above code in either approach more robust? Is there a function that could help here? 
+To make the code more robust, use nrow() or length() instead of manually dividing by 4. This way, the code still works even if the number of control samples changes.
+```{r}
+control.mean <- rowMeans(control.counts)
+head(control.mean)
+```
+
+Q4. Follow the same procedure for the treated samples (i.e. calculate the mean per gene across drug treated samples and assign to a labeled vector called treated.mean)
+```{r}
+treated <- metadata[metadata[,"dex"]=="treated",]
+
+treated.counts <- counts[ ,treated$id]
+
+treated.mean <- rowMeans(treated.counts)
+
+head(treated.mean)
+```
+```{r}
+#combining meancount data
+meancounts <- data.frame(control.mean, treated.mean)
+```
+
+```{r}
+#Using colSums() to compare the total expression counts between the two groups
+colSums(data.frame(control.mean, treated.mean))
+```
+
+Q5 (a). Create a scatter plot showing the mean of the treated samples against the mean of the control samples. Your plot should look something like the following.
+```{r}
+plot(control.mean, treated.mean,
+     xlab="Control",
+     ylab="Treated",
+     main="Treated vs Control Gene Expression")
+```
+Q5 (b).You could also use the ggplot2 package to make this figure producing the plot below. What geom_?() function would you use for this plot?
+We would use geom_point() because each gene is represented as a single point comparing control mean expression to treated mean expression.
+```{r}
+library(ggplot2)
+
+# Create dataframe for plotting
+df <- data.frame(control.mean, treated.mean)
+
+# Scatter plot
+ggplot(df, aes(x=control.mean, y=treated.mean)) +
+  geom_point() +
+  labs(x="Control",
+       y="Treated",
+       title="Treated vs Control Gene Expression") 
+```
+Q6. Try plotting both axes on a log scale. What is the argument to plot() that allows you to do this? 
+the log argument
+```{r}
+plot(control.mean, treated.mean,
+     log="xy",
+     xlab="Control",
+     ylab="Treated",
+     main="Treated vs Control (Log Scale)")
+```
+
+```{r}
+#Calculating log2foldchange
+meancounts$log2fc <- log2(meancounts[,"treated.mean"]/meancounts[,"control.mean"])
+head(meancounts)
+```
+
+```{r}
+#filtering data to remove the NaN and -Inf
+zero.vals <- which(meancounts[,1:2]==0, arr.ind=TRUE)
+
+to.rm <- unique(zero.vals[,1])
+mycounts <- meancounts[-to.rm,]
+head(mycounts)
+```
+
+Q7. What is the purpose of the arr.ind argument in the which() function call above? Why would we then take the first column of the output and need to call the unique() function?
+The arr.ind=TRUE argument makes the which() function return the row and column positions of all zero values as a matrix, instead of just a single vector index. We then use the unique() to extract only the gene rows with zeros and remove duplicates, since a gene could have zeros in both columns. This gives a clean list of rows to remove from the dataset.
+
+```{r}
+up.ind <- mycounts$log2fc > 2
+down.ind <- mycounts$log2fc < (-2)
+sum(up.ind)
+sum(down.ind)
+```
+
+Q8. Using the up.ind vector above can you determine how many up regulated genes we have at the greater than 2 fc level? 
+Yes by using the sum(), we can count the number of up-regulated gene which is 250.
+
+Q9. Using the down.ind vector above can you determine how many down regulated genes we have at the greater than 2 fc level? 
+Yes by using the sum(), we can count the number of down-regulated gene which is 367.
+
+Q10. Do you trust these results? Why or why not?
+No, these results are not fully trustworthy because this is a very simplified analysis. The data were not properly normalized for sequencing depth, biological variation was not statistically tested, and no p-values or false discovery corrections were used. Some genes may appear differentially expressed just due to random variation or differences in sequencing coverage.
+
+Section 5: Setting up for DESeq
+```{r}
+library(DESeq2)
+citation("DESeq2")
+```
+```{r}
+dds <- DESeqDataSetFromMatrix(countData=counts, 
+                              colData=metadata, 
+                              design=~dex)
+dds
+```
+Section 6: Principal Component Analysis
+```{r}
+#applies a variance stabilizing transformation 
+vsd <- vst(dds, blind = FALSE)
+#calculate our PCs and plot the results
+plotPCA(vsd, intgroup = c("dex"))
+```
+```{r}
+#asks the plotPCA function to return the data used for plotting rather than 
+#building the plot
+pcaData <- plotPCA(vsd, intgroup=c("dex"), returnData=TRUE)
+head(pcaData)
+```
+```{r}
+# Calculate percent variance per PC for the plot axis labels
+percentVar <- round(100 * attr(pcaData, "percentVar"))
+
+ggplot(pcaData) +
+  aes(x = PC1, y = PC2, color = dex) +
+  geom_point(size =3) +
+  xlab(paste0("PC1: ", percentVar[1], "% variance")) +
+  ylab(paste0("PC2: ", percentVar[2], "% variance")) +
+  coord_fixed() +
+  theme_bw()
+```
+
+Section 7: DESeq analysis
+```{r}
+#results(dds)
+#results in error
+```
+
+```{r}
+dds <- DESeq(dds)
+```
+
+```{r}
+#Getting results
+res <- results(dds)
+res
+```
+```{r}
+summary(res)
+```
+```{r}
+res05 <- results(dds, alpha=0.05)
+summary(res05)
+```
+Section 8: Adding Annotation Data
+```{r}
+library("AnnotationDbi")
+library("org.Hs.eg.db")
+```
+
+```{r}
+columns(org.Hs.eg.db)
+
+```
+```{r}
+res$symbol <- mapIds(org.Hs.eg.db,
+                     keys=row.names(res), # Our genenames
+                     keytype="ENSEMBL",        # The format of our genenames
+                     column="SYMBOL",          # The new format we want to add
+                     multiVals="first")
+head(res)
+
+```
+Q11. Run the mapIds() function two more times to add the Entrez ID and UniProt accession and GENENAME as new columns called res$entrez, res$uniprot and res$genename.
+```{r}
+# Add Entrez IDs
+res$entrez <- mapIds(org.Hs.eg.db,
+                     keys=row.names(res),
+                     keytype="ENSEMBL",
+                     column="ENTREZID")
+
+# Add UniProt accessions
+res$uniprot <- mapIds(org.Hs.eg.db,
+                      keys=row.names(res),
+                      keytype="ENSEMBL",
+                      column="UNIPROT")
+
+# Add gene names
+res$genename <- mapIds(org.Hs.eg.db,
+                       keys=row.names(res),
+                       keytype="ENSEMBL",
+                       column="GENENAME")
+head(res)
+```
+
+```{r}
+ord <- order( res$padj )
+#View(res[ord,])
+head(res[ord,])
+```
+```{r}
+write.csv(res[ord,], "deseq_results.csv")
+```
+
+Section 9: Data Visualization
+```{r}
+plot( res$log2FoldChange,  -log(res$padj), 
+      xlab="Log2(FoldChange)",
+      ylab="-Log(P-value)")
+```
+```{r}
+plot( res$log2FoldChange,  -log(res$padj), 
+ ylab="-Log(P-value)", xlab="Log2(FoldChange)")
+
+# Add some cut-off lines
+abline(v=c(-2,2), col="darkgray", lty=2)
+abline(h=-log(0.05), col="darkgray", lty=2)
+```
+```{r}
+# Setup our custom point color vector 
+mycols <- rep("gray", nrow(res))
+mycols[ abs(res$log2FoldChange) > 2 ]  <- "red" 
+
+inds <- (res$padj < 0.01) & (abs(res$log2FoldChange) > 2 )
+mycols[ inds ] <- "blue"
+
+# Volcano plot with custom colors 
+plot( res$log2FoldChange,  -log(res$padj), 
+ col=mycols, ylab="-Log(P-value)", xlab="Log2(FoldChange)" )
+
+# Cut-off lines
+abline(v=c(-2,2), col="gray", lty=2)
+abline(h=-log(0.1), col="gray", lty=2)
+```
+
